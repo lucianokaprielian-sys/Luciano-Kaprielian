@@ -1,0 +1,417 @@
+<!doctype html>
+<html lang="en">
+ <head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Love Meter</title>
+  <style>
+  *{box-sizing:border-box;margin:0;padding:0}
+  body{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;background:#12131a;color:#fff;display:flex;align-items:center;justify-content:center;min-height:100vh;padding:20px}
+  .card{background:#1e202b;border-radius:24px;padding:24px;width:100%;max-width:460px;box-shadow:0 20px 50px rgba(0,0,0,.5);display:flex;flex-direction:column;align-items:center}
+  h1{font-size:1.1rem;font-weight:700;letter-spacing:.4px;color:#cbd2e6;margin-bottom:14px;align-self:flex-start}
+  .canvas-wrap{position:relative;width:100%;border-radius:16px;overflow:hidden}
+  canvas{width:100%;height:auto;display:block;background:#262938;cursor:pointer;touch-action:manipulation;user-select:none;-webkit-user-select:none}
+  .meter{width:100%;margin-top:20px}
+  .status-row{display:flex;justify-content:space-between;align-items:baseline;margin-bottom:12px;gap:12px}
+  .status-label{font-size:1.15rem;font-weight:700;letter-spacing:.3px;transition:color .3s}
+  .percent{font-size:1.4rem;font-weight:800;font-variant-numeric:tabular-nums}
+  input[type=range]{-webkit-appearance:none;appearance:none;width:100%;height:10px;border-radius:999px;background:linear-gradient(90deg,#64748b 0%,#3b82f6 35%,#10b981 70%,#f59e0b 100%);outline:none;cursor:pointer}
+  input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;width:24px;height:24px;border-radius:50%;background:#fff;border:3px solid #1e202b;box-shadow:0 2px 8px rgba(0,0,0,.4)}
+  input[type=range]::-moz-range-thumb{width:20px;height:20px;border-radius:50%;background:#fff;border:3px solid #1e202b}
+  input[type=range]:focus-visible{box-shadow:0 0 0 3px rgba(255,255,255,.35)}
+  .ticks{display:flex;justify-content:space-between;font-size:.75rem;color:#8b92a8;margin-top:8px}
+  .bottom{display:flex;justify-content:space-between;align-items:center;margin-top:18px;gap:12px}
+  .stats{font-size:.9rem;color:#9ba1b8;font-variant-numeric:tabular-nums}
+  .reset{background:transparent;color:#cbd2e6;border:1px solid rgba(255,255,255,.2);border-radius:999px;padding:8px 18px;font:inherit;font-size:.9rem;font-weight:600;cursor:pointer}
+  .reset:hover{background:rgba(255,255,255,.08)}
+  .reset:focus-visible{outline:2px solid #fff;outline-offset:2px}
+</style>
+ </head>
+ <body>
+  <main class="card">
+   <h1>Love Meter</h1>
+   <div class="canvas-wrap">
+    <canvas id="scene" width="420" height="420" aria-label="Tap to cheer on the character and fill the meter"></canvas>
+   </div>
+   <div class="meter">
+    <div class="status-row">
+     <div class="status-label" id="statusText">Just met</div>
+     <div class="percent" id="pctText">15%</div>
+    </div>
+    <input type="range" id="slider" min="0" max="100" value="15" aria-label="Smitten level">
+    <div class="ticks">
+     <span>Just met</span><span>Curious</span><span>Smitten</span><span>Lovestruck</span>
+    </div>
+    <div class="bottom">
+     <div class="stats" id="stats">Tap the character to cheer. Taps: 0</div>
+     <button class="reset" id="resetBtn" type="button">Reset</button>
+    </div>
+   </div>
+  </main>
+  <script>
+(() => {
+  const canvas = document.getElementById('scene');
+  const ctx = canvas.getContext('2d');
+  const slider = document.getElementById('slider');
+  const statusText = document.getElementById('statusText');
+  const pctText = document.getElementById('pctText');
+  const statsText = document.getElementById('stats');
+  const W = canvas.width, H = canvas.height;
+  const CX = W / 2;
+
+  let val = 15, t = 0, taps = 0, cheer = 0, lastInput = 0, blink = 0, nextBlink = 2;
+  let hearts = [];
+  let wasMax = false;
+
+  const ambient = Array.from({ length: 22 }, (_, i) => ({
+    x: Math.random() * W, y: Math.random() * H,
+    size: 10 + Math.random() * 14, speed: 0.8 + Math.random() * 1.6,
+    phase: Math.random() * Math.PI * 2, type: i % 3 === 0 ? 'sparkle' : 'heart'
+  }));
+
+  function label(v) {
+    if (v < 20) return { text: 'Just met', color: '#94a3b8' };
+    if (v < 45) return { text: 'Curious', color: '#60a5fa' };
+    if (v < 70) return { text: 'Smitten', color: '#f472b6' };
+    if (v < 90) return { text: 'Head over heels', color: '#fb7185' };
+    return { text: 'Lovestruck!', color: '#ff2a6d' };
+  }
+
+  function updateLabels() {
+    const l = label(val);
+    pctText.textContent = Math.round(val) + '%';
+    statusText.textContent = l.text;
+    statusText.style.color = l.color;
+    slider.value = Math.round(val);
+    statsText.textContent = 'Tap the character to cheer. Taps: ' + taps;
+  }
+
+  function heart(x, y, size, color, alpha = 1) {
+    ctx.save();
+    ctx.globalAlpha = alpha;
+    ctx.fillStyle = color;
+    ctx.translate(x, y);
+    ctx.beginPath();
+    ctx.moveTo(0, size * 0.3);
+    ctx.bezierCurveTo(-size * 0.5, -size * 0.3, -size, size * 0.1, 0, size);
+    ctx.bezierCurveTo(size, size * 0.1, size * 0.5, -size * 0.3, 0, size * 0.3);
+    ctx.fill();
+    ctx.restore();
+  }
+
+  function sparkle(x, y, size, color, alpha = 1) {
+    ctx.save();
+    ctx.globalAlpha = alpha;
+    ctx.fillStyle = color;
+    ctx.translate(x, y);
+    ctx.beginPath();
+    for (let i = 0; i < 4; i++) {
+      ctx.rotate(Math.PI / 2);
+      ctx.quadraticCurveTo(0, 0, 0, -size);
+      ctx.quadraticCurveTo(0, 0, size, 0);
+    }
+    ctx.fill();
+    ctx.restore();
+  }
+
+  function drawCharacter(norm, bob) {
+    const SKIN = '#f2c6a0', HAIR = '#3b2a1e', BLOND = '#b9a574', BLOND_HI = '#e8dbab';
+    const HOOD = '#16181f', HOOD_DARK = '#16181f', INK = 'rgba(8,6,12,0.35)';
+    const ink = (w) => { ctx.strokeStyle = INK; ctx.lineWidth = Math.min(w, 1.1); ctx.lineJoin = 'round'; ctx.lineCap = 'round'; };
+
+    ctx.save();
+    ctx.translate(CX, bob);
+
+    // Hood up behind the head, framing it on every side
+    ctx.fillStyle = HOOD_DARK;
+    ctx.beginPath(); ctx.ellipse(0, -24, 88, 90, 0, 0, Math.PI * 2); ctx.fill();
+
+    // Arms: start under the shoulders so they grow out of the hoodie
+    for (const dir of [-1, 1]) {
+      ctx.save();
+      ctx.translate(dir * 50, 60);
+      ctx.rotate(dir * -0.12);
+      ctx.fillStyle = HOOD;
+      ctx.beginPath(); ctx.roundRect(-17, 0, 34, 100, 17); ctx.fill();
+      ctx.restore();
+      ctx.fillStyle = SKIN;
+      ctx.beginPath(); ctx.arc(dir * 62, 156, 12, 0, Math.PI * 2); ctx.fill();
+    }
+
+    // Hoodie body
+    ctx.fillStyle = HOOD;
+    ctx.beginPath();
+    ctx.moveTo(-60, 150);
+    ctx.quadraticCurveTo(-57, 64, -30, 46);
+    ctx.lineTo(30, 46);
+    ctx.quadraticCurveTo(57, 64, 60, 150);
+    ctx.quadraticCurveTo(0, 164, -60, 150);
+    ctx.closePath(); ctx.fill(); ink(3); ctx.stroke();
+    ctx.fillStyle = HOOD_DARK;
+    ctx.beginPath(); ctx.roundRect(-26, 108, 52, 30, 10); ctx.fill(); ink(2.5); ctx.stroke();
+
+    // White DC across the chest
+    ctx.fillStyle = '#ffffff';
+    ctx.font = '900 22px Arial Black, Impact, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText('DC', 0, 98);
+
+    // Hood opening around the neck
+    ctx.fillStyle = HOOD_DARK;
+    ctx.beginPath(); ctx.ellipse(0, 44, 40, 15, 0, 0, Math.PI * 2); ctx.fill();
+    // Neck
+    ctx.fillStyle = SKIN;
+    ctx.fillRect(-15, 28, 30, 30);
+    // Drawstrings coming out of the hood opening, with tips
+    ctx.strokeStyle = '#d9dde8'; ctx.lineWidth = 2.5; ctx.lineCap = 'round';
+    ctx.beginPath();
+    ctx.moveTo(-11, 46); ctx.lineTo(-12, 80);
+    ctx.moveTo(11, 46); ctx.lineTo(12, 80);
+    ctx.stroke();
+    ctx.fillStyle = '#ffffff';
+    ctx.beginPath(); ctx.roundRect(-14, 80, 5, 9, 2); ctx.fill();
+    ctx.beginPath(); ctx.roundRect(9, 80, 5, 9, 2); ctx.fill();
+
+    // Bowl of hair behind the head
+    ctx.fillStyle = HAIR;
+    ctx.beginPath(); ctx.ellipse(0, -30, 70, 56, 0, 0, Math.PI * 2); ctx.fill(); ink(3); ctx.stroke();
+
+    // Face
+    ctx.fillStyle = SKIN;
+    ctx.beginPath(); ctx.ellipse(0, -8, 58, 62, 0, 0, Math.PI * 2); ctx.fill(); ink(3); ctx.stroke();
+
+    // Ears with diamond studs
+    ctx.fillStyle = SKIN;
+    for (const ex of [-58, 58]) {
+      ctx.beginPath(); ctx.ellipse(ex, -4, 8, 12, 0, 0, Math.PI * 2); ctx.fill(); ink(2); ctx.stroke();
+    }
+    const twinkle = 0.6 + 0.4 * Math.sin(t * 4);
+    for (const ex of [-58, 58]) {
+      ctx.fillStyle = '#cfefff';
+      ctx.beginPath();
+      ctx.moveTo(ex, 10); ctx.lineTo(ex + 4, 14); ctx.lineTo(ex, 18); ctx.lineTo(ex - 4, 14); ctx.closePath();
+      ctx.fill();
+      sparkle(ex + 6, 8, 6, '#ffffff', twinkle);
+    }
+
+    // Bowl cut top: a smooth dome with a curved hem across the forehead
+    ctx.fillStyle = HAIR;
+    ctx.beginPath();
+    ctx.moveTo(-50, -14);
+    ctx.bezierCurveTo(-68, -56, -44, -78, 0, -78);
+    ctx.bezierCurveTo(44, -78, 68, -56, 50, -14);
+    ctx.quadraticCurveTo(0, -52, -50, -14);
+    ctx.closePath(); ctx.fill(); ink(3); ctx.stroke();
+
+    // Sandy highlights following the dome
+    const strands = [
+      [[-40, -74], [-44, -50], [-40, -22]],
+      [[-16, -80], [-18, -54], [-14, -26]],
+      [[12, -80], [14, -54], [10, -26]],
+      [[38, -72], [42, -50], [38, -24]],
+      [[-44, -46], [-47, -30], [-44, -14]],
+      [[44, -46], [47, -30], [44, -14]]
+    ];
+    ctx.lineCap = 'round';
+    for (const pts of strands) {
+      ctx.beginPath();
+      ctx.moveTo(pts[0][0], pts[0][1]);
+      ctx.quadraticCurveTo(pts[1][0], pts[1][1], pts[2][0], pts[2][1]);
+      ctx.strokeStyle = BLOND; ctx.lineWidth = 6; ctx.stroke();
+      ctx.strokeStyle = BLOND_HI; ctx.lineWidth = 2; ctx.stroke();
+    }
+
+    // Eyes: big round cartoon eyes
+    const eyeY = 4, leftX = -22, rightX = 22;
+    const r = 8 + norm * 1.5;
+    if (val >= 85) {
+      const pulse = 1 + Math.sin(t * 6) * 0.08;
+      for (const ex of [leftX, rightX]) {
+        ctx.save();
+        ctx.shadowColor = 'rgba(255,30,86,0.7)';
+        ctx.shadowBlur = 10;
+        heart(ex, eyeY - 7, 16 * pulse, '#ff1e56');
+        ctx.restore();
+        ctx.fillStyle = '#ffffff';
+        ctx.beginPath(); ctx.arc(ex - 4, eyeY - 10, 2.2, 0, Math.PI * 2); ctx.fill();
+      }
+    } else if (blink > 0) {
+      ctx.strokeStyle = '#2d2018'; ctx.lineWidth = 3; ctx.lineCap = 'round';
+      ctx.beginPath();
+      ctx.moveTo(leftX - 8, eyeY); ctx.lineTo(leftX + 8, eyeY);
+      ctx.moveTo(rightX - 8, eyeY); ctx.lineTo(rightX + 8, eyeY);
+      ctx.stroke();
+    } else {
+      for (const ex of [leftX, rightX]) {
+        ctx.fillStyle = '#ffffff';
+        ctx.beginPath(); ctx.arc(ex, eyeY, r + 3, 0, Math.PI * 2); ctx.fill(); ink(2.5); ctx.stroke();
+        ctx.fillStyle = '#3fa15a';
+        ctx.beginPath(); ctx.arc(ex, eyeY, r, 0, Math.PI * 2); ctx.fill();
+        ctx.fillStyle = INK;
+        ctx.beginPath(); ctx.arc(ex, eyeY, r * 0.5, 0, Math.PI * 2); ctx.fill();
+        ctx.fillStyle = '#ffffff';
+        ctx.beginPath(); ctx.arc(ex - r * 0.35, eyeY - r * 0.35, r * 0.3, 0, Math.PI * 2); ctx.fill();
+      }
+    }
+
+    // Brows
+    ctx.strokeStyle = '#2d2018'; ctx.lineWidth = 3; ctx.lineCap = 'round';
+    ctx.beginPath();
+    ctx.moveTo(leftX - 9, eyeY - 15); ctx.quadraticCurveTo(leftX, eyeY - 19 - norm * 3, leftX + 9, eyeY - 15);
+    ctx.moveTo(rightX - 9, eyeY - 15); ctx.quadraticCurveTo(rightX, eyeY - 19 - norm * 3, rightX + 9, eyeY - 15);
+    ctx.stroke();
+
+    // Blush
+    if (val > 30) {
+      ctx.fillStyle = `rgba(255,90,120,${Math.min(0.6, (val - 30) / 80)})`;
+      ctx.beginPath(); ctx.ellipse(-36, 22, 11, 6, 0, 0, Math.PI * 2); ctx.fill();
+      ctx.beginPath(); ctx.ellipse(36, 22, 11, 6, 0, 0, Math.PI * 2); ctx.fill();
+    }
+
+    // Nose and mouth
+    ctx.strokeStyle = '#a5684a'; ctx.lineWidth = 2;
+    ctx.beginPath(); ctx.moveTo(0, 10); ctx.quadraticCurveTo(3, 15, -1, 17); ctx.stroke();
+    const curve = 3 + norm * 12;
+    if (val >= 90 && cheer > 0) {
+      ctx.fillStyle = '#8a3b2b';
+      ctx.beginPath(); ctx.ellipse(0, 30, 10, 7, 0, 0, Math.PI * 2); ctx.fill();
+    } else {
+      ctx.strokeStyle = '#8a3b2b'; ctx.lineWidth = 3; ctx.lineCap = 'round';
+      ctx.beginPath(); ctx.moveTo(-12, 27); ctx.quadraticCurveTo(0, 27 + curve, 12, 27); ctx.stroke();
+    }
+
+    ctx.restore();
+  }
+
+  function drawThought(bob) {
+    const headTop = bob - 108;
+    const bx = 332, by = headTop - 70, s = 1.4;
+    const lobes = [[-26, 4, 24], [0, -10, 28], [26, 4, 24], [14, 20, 22], [-14, 20, 22]];
+    const k = Math.min(1, val / 100);
+    const col = `rgb(${Math.round(17 + (255 - 17) * k)},${Math.round(17 + (30 - 17) * k)},${Math.round(17 + (86 - 17) * k)})`;
+    ctx.save();
+    // Trail dots
+    ctx.fillStyle = '#ffffff';
+    ctx.beginPath(); ctx.arc(274, headTop + 28, 5, 0, Math.PI * 2); ctx.fill();
+    ctx.beginPath(); ctx.arc(290, headTop + 10, 8, 0, Math.PI * 2); ctx.fill();
+
+    ctx.translate(bx, by);
+    ctx.scale(s * 1.14, s * 0.95);
+    // Outline first, then the white cloud on top, so the edge reads clean
+    ctx.fillStyle = '#5b47a0';
+    for (const [x, y, r] of lobes) { ctx.beginPath(); ctx.arc(x, y, r + 2.5, 0, Math.PI * 2); ctx.fill(); }
+    ctx.fillStyle = '#ffffff';
+    for (const [x, y, r] of lobes) { ctx.beginPath(); ctx.arc(x, y, r, 0, Math.PI * 2); ctx.fill(); }
+
+    ctx.scale(1 / 1.14, 1 / 0.95);
+    ctx.fillStyle = col;
+    ctx.font = '900 34px -apple-system,BlinkMacSystemFont,sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText('L', 0, 4);
+
+    // Little question marks while he's still unsure
+    if (val < 45) {
+      ctx.fillStyle = '#5b47a0';
+      ctx.font = '700 16px -apple-system,BlinkMacSystemFont,sans-serif';
+      ctx.fillText('?', -44, -30);
+      ctx.fillText('?', 40, -34);
+      ctx.fillText('?', 46, 30);
+    }
+    ctx.restore();
+  }
+
+  function INK_OUTLINE() { return '#5b47a0'; }
+
+  function burst(n) {
+    for (let i = 0; i < n; i++) {
+      const a = Math.random() * Math.PI * 2, sp = 60 + Math.random() * 120;
+      hearts.push({ x: CX, y: H / 2 + 20, vx: Math.cos(a) * sp, vy: Math.sin(a) * sp - 80, life: 1, size: 8 + Math.random() * 8 });
+    }
+  }
+
+  function step(dt) {
+    t += dt;
+    // Gentle cooling unless the person is actively moving the slider
+    if (performance.now() - lastInput > 1000 && val > 15) val = Math.max(15, val - 1.5 * dt);
+    if (val >= 100 && !wasMax) { burst(30); }
+    wasMax = val >= 100;
+    cheer = Math.max(0, cheer - dt * 2.5);
+    blink = Math.max(0, blink - dt);
+    nextBlink -= dt;
+    if (nextBlink <= 0) { blink = 0.12; nextBlink = 2 + Math.random() * 3; }
+    for (const h of hearts) { h.x += h.vx * dt; h.y += h.vy * dt; h.vy += 180 * dt; h.life -= dt * 0.9; }
+    hearts = hearts.filter(h => h.life > 0);
+  }
+
+  function draw() {
+    const norm = val / 100;
+    const crazy = Math.max(0, (val - 75) / 25);
+
+    ctx.fillStyle = `rgb(${Math.round(38 + norm * 35)},${Math.round(41 - norm * 15)},${Math.round(56 + norm * 15)})`;
+    ctx.fillRect(0, 0, W, H);
+
+    if (val > 45) {
+      const aura = ((val - 45) / 55) * 0.35;
+      const grad = ctx.createRadialGradient(CX, H / 2, 20, CX, H / 2, 210);
+      grad.addColorStop(0, `rgba(255,45,110,${aura})`);
+      grad.addColorStop(1, 'rgba(255,45,110,0)');
+      ctx.fillStyle = grad;
+      ctx.fillRect(0, 0, W, H);
+
+      const alpha = Math.min(1, (val - 45) / 30);
+      for (const p of ambient) {
+        p.y -= p.speed * (1 + crazy * 1.5);
+        if (p.y < -20) p.y = H + 20;
+        const sway = Math.sin(t + p.phase) * 12;
+        if (p.type === 'heart') heart(p.x + sway, p.y, p.size * (0.7 + crazy * 0.4), '#ff3b7f', alpha * 0.85);
+        else sparkle(p.x + sway, p.y, p.size * 0.6, '#fde047', alpha * 0.9);
+      }
+    }
+
+    const bob = H / 2 + 40 + Math.sin(t * 2) * 3 - cheer * 14 + (crazy > 0.3 ? (Math.random() - 0.5) * crazy * 4 : 0);
+    drawCharacter(norm, bob);
+    drawThought(bob);
+
+    for (const h of hearts) heart(h.x, h.y, h.size, '#ff3b7f', Math.max(0, h.life));
+  }
+
+  function loop(now) {
+    const dt = Math.min(0.033, (now - (loop.prev || now)) / 1000);
+    loop.prev = now;
+    const before = Math.round(val);
+    step(dt);
+    if (Math.round(val) !== before) updateLabels();
+    draw();
+    requestAnimationFrame(loop);
+  }
+
+  function tap(e) {
+    e.preventDefault();
+    val = Math.min(100, val + 5);
+    taps++;
+    cheer = 1;
+    burst(4);
+    updateLabels();
+  }
+
+  canvas.addEventListener('pointerdown', tap);
+
+  slider.addEventListener('input', e => {
+    val = Number(e.target.value);
+    lastInput = performance.now();
+    updateLabels();
+  });
+
+  document.getElementById('resetBtn').addEventListener('click', () => {
+    val = 15; taps = 0; hearts = []; wasMax = false;
+    updateLabels();
+  });
+
+  updateLabels();
+  requestAnimationFrame(loop);
+})();
+</script>
+ </body>
+</html>
